@@ -507,3 +507,4 @@ diff --git a/core/i18n/src/commonMain/moko-resources/zh-rCN/strings.xml b/core/i
 +    <string name="wrong_cookie_warning">请检查 ipb_member_id 和 ipb_pass_hash 是否正确。</string>
 +    <string name="text_is_empty">不能为空</string>
  </resources>
+\ No newline at end of file
