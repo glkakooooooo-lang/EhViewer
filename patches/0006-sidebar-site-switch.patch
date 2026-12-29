@@ -1,0 +1,95 @@
+diff --git a/app/src/main/kotlin/com/hippo/ehviewer/ui/MainActivity.kt b/app/src/main/kotlin/com/hippo/ehviewer/ui/MainActivity.kt
+--- a/app/src/main/kotlin/com/hippo/ehviewer/ui/MainActivity.kt
++++ b/app/src/main/kotlin/com/hippo/ehviewer/ui/MainActivity.kt
+@@ -62,6 +62,9 @@
+ import androidx.compose.material3.ModalNavigationDrawer
+ import androidx.compose.material3.NavigationDrawerItem
+ import androidx.compose.material3.Scaffold
++import androidx.compose.material3.SegmentedButton
++import androidx.compose.material3.SegmentedButtonDefaults
++import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+ import androidx.compose.material3.SnackbarHost
+ import androidx.compose.material3.SnackbarHostState
+ import androidx.compose.material3.SnackbarResult
+@@ -122,6 +125,7 @@
+ import com.ehviewer.core.util.withIOContext
+ import com.hippo.ehviewer.EhApplication.Companion.initialized
+ import com.hippo.ehviewer.Settings
++import com.hippo.ehviewer.client.EhUrl
+ import com.hippo.ehviewer.client.data.ListUrlBuilder
+ import com.hippo.ehviewer.client.parser.GalleryDetailUrlParser
+ import com.hippo.ehviewer.client.parser.GalleryPageUrlParser
+@@ -381,6 +385,8 @@
+             val drawerEnabled = drawerHandle.isNotEmpty()
+             val density = LocalDensity.current
+             val adaptiveInfo = currentWindowAdaptiveInfoV2()
++            val hasSignedIn by Settings.hasSignedIn.collectAsState()
++            val gallerySite by Settings.gallerySite.collectAsState()
+             val needSignIn by Settings.needSignIn.collectAsState()
+             val launchPage by Settings.launchPage.collectAsState()
+             CompositionLocalProvider(
+@@ -425,6 +431,34 @@
+                                         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                         contentScale = ContentScale.FillWidth,
+                                     )
++                                    if (hasSignedIn) {
++                                        SingleChoiceSegmentedButtonRow(
++                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
++                                        ) {
++                                            SegmentedButton(
++                                                selected = gallerySite == EhUrl.SITE_E,
++                                                onClick = {
++                                                    if (gallerySite != EhUrl.SITE_E) {
++                                                        Settings.gallerySite.value = EhUrl.SITE_E
++                                                    }
++                                                    closeDrawer()
++                                                },
++                                                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
++                                                label = { Text(text = stringResource(id = R.string.site_e)) },
++                                            )
++                                            SegmentedButton(
++                                                selected = gallerySite == EhUrl.SITE_EX,
++                                                onClick = {
++                                                    if (gallerySite != EhUrl.SITE_EX) {
++                                                        Settings.gallerySite.value = EhUrl.SITE_EX
++                                                    }
++                                                    closeDrawer()
++                                                },
++                                                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
++                                                label = { Text(text = stringResource(id = R.string.site_ex)) },
++                                            )
++                                        }
++                                    }
+                                     navItems.forEach { (direction, stringId, icon) ->
+                                         NavigationDrawerItem(
+                                             label = {
+diff --git a/app/src/main/kotlin/com/hippo/ehviewer/ui/screen/GalleryListScreen.kt b/app/src/main/kotlin/com/hippo/ehviewer/ui/screen/GalleryListScreen.kt
+--- a/app/src/main/kotlin/com/hippo/ehviewer/ui/screen/GalleryListScreen.kt
++++ b/app/src/main/kotlin/com/hippo/ehviewer/ui/screen/GalleryListScreen.kt
+@@ -91,6 +91,7 @@
+ import com.hippo.ehviewer.Settings
+ import com.hippo.ehviewer.asMutableState
+ import com.hippo.ehviewer.client.EhTagDatabase
++import com.hippo.ehviewer.client.EhUrl
+ import com.hippo.ehviewer.client.EhUtils
+ import com.hippo.ehviewer.client.data.ListUrlBuilder
+ import com.hippo.ehviewer.client.data.ListUrlBuilder.Companion.MODE_IMAGE_SEARCH
+@@ -190,9 +191,17 @@
+     val isTopList = remember(urlBuilder) { urlBuilder.mode == MODE_TOPLIST }
+     val ehHint = stringResource(R.string.gallery_list_search_bar_hint_e_hentai)
+     val exHint = stringResource(R.string.gallery_list_search_bar_hint_exhentai)
+-    val searchBarHint by rememberUpdatedState(if (EhUtils.isExHentai) exHint else ehHint)
++    val gallerySite by Settings.gallerySite.collectAsState()
++    var lastGallerySite by rememberSaveable { mutableIntStateOf(gallerySite) }
++    val searchBarHint by rememberUpdatedState(if (gallerySite == EhUrl.SITE_EX) exHint else ehHint)
+     val suitableTitle = getSuitableTitleForUrlBuilder(urlBuilder)
+     val data = viewModel.data.collectAsLazyPagingItems()
++    LaunchedEffect(gallerySite) {
++        if (lastGallerySite != gallerySite) {
++            lastGallerySite = gallerySite
++            data.refresh()
++        }
++    }
+     ReportDrawnWhen { data.loadState.refresh !is LoadState.Loading }
+     FavouriteStatusRouter.Observe(data)
+     val listMode by Settings.listMode.collectAsState()

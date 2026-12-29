@@ -1,0 +1,509 @@
+diff --git a/core/data/src/commonMain/kotlin/com/ehviewer/core/network/EhCookieStore.kt b/core/data/src/commonMain/kotlin/com/ehviewer/core/network/EhCookieStore.kt
+--- a/core/data/src/commonMain/kotlin/com/ehviewer/core/network/EhCookieStore.kt
++++ b/core/data/src/commonMain/kotlin/com/ehviewer/core/network/EhCookieStore.kt
+@@ -28,6 +28,28 @@
+         name = KEY_CONTENT_WARNING,
+         value = CONTENT_WARNING_NOT_SHOW,
+     )
++
++    private const val IDENTITY_COOKIE_MAX_AGE = 60 * 60 * 24 * 365
++
++    fun setIdentityCookies(ipbMemberId: String, ipbPassHash: String, igneous: String?) {
++        manager.setCookie(
++            urlE,
++            Cookie(KEY_IPB_MEMBER_ID, ipbMemberId, maxAge = IDENTITY_COOKIE_MAX_AGE, domain = urlE.host, path = "/"),
++        )
++        manager.setCookie(
++            urlE,
++            Cookie(KEY_IPB_PASS_HASH, ipbPassHash, maxAge = IDENTITY_COOKIE_MAX_AGE, domain = urlE.host, path = "/"),
++        )
++        if (!igneous.isNullOrBlank() && igneous != "mystery") {
++            manager.setCookie(
++                urlEx,
++                Cookie(KEY_IGNEOUS, igneous, maxAge = IDENTITY_COOKIE_MAX_AGE, domain = urlEx.host, path = "/"),
++            )
++        } else {
++            clearIgneous()
++        }
++        flush()
++    }
+ 
+     fun clearIgneous() {
+         manager.setCookie(
+diff --git a/app/src/main/kotlin/com/hippo/ehviewer/ui/login/CookieSignInScreen.kt b/app/src/main/kotlin/com/hippo/ehviewer/ui/login/CookieSignInScreen.kt
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/app/src/main/kotlin/com/hippo/ehviewer/ui/login/CookieSignInScreen.kt
+@@ -0,0 +1,333 @@
++package com.hippo.ehviewer.ui.login
++
++import androidx.compose.animation.AnimatedVisibilityScope
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.layout.widthIn
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.text.KeyboardOptions
++import androidx.compose.foundation.text.input.TextFieldLineLimits
++import androidx.compose.foundation.text.input.rememberTextFieldState
++import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.filled.Cookie
++import androidx.compose.material.icons.filled.Info
++import androidx.compose.material3.Button
++import androidx.compose.material3.ButtonDefaults
++import androidx.compose.material3.CircularWavyProgressIndicator
++import androidx.compose.material3.Icon
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.Scaffold
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.material3.TopAppBar
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.saveable.rememberSaveable
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.platform.LocalFocusManager
++import androidx.compose.ui.res.dimensionResource
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.SpanStyle
++import androidx.compose.ui.text.buildAnnotatedString
++import androidx.compose.ui.text.input.ImeAction
++import androidx.compose.ui.text.style.TextDecoration
++import androidx.compose.ui.text.withStyle
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import com.ehviewer.core.i18n.R
++import com.ehviewer.core.network.EhCookieStore
++import com.ehviewer.core.ui.util.LocalWindowSizeClass
++import com.ehviewer.core.ui.util.ifTrueThen
++import com.ehviewer.core.ui.util.isExpanded
++import com.ehviewer.core.ui.util.thenIf
++import com.ehviewer.core.util.launch
++import com.ehviewer.core.util.launchIO
++import com.ehviewer.core.util.withUIContext
++import com.hippo.ehviewer.client.EhEngine
++import com.hippo.ehviewer.ui.Screen
++import com.hippo.ehviewer.ui.main.NavigationIcon
++import com.hippo.ehviewer.ui.tools.awaitConfirmationOrCancel
++import com.hippo.ehviewer.util.displayString
++import com.ramcosta.composedestinations.annotation.Destination
++import com.ramcosta.composedestinations.annotation.RootGraph
++import com.ramcosta.composedestinations.navigation.DestinationsNavigator
++import java.util.Locale
++import kotlinx.coroutines.Job
++import moe.tarsin.snackbar
++import splitties.systemservices.clipboardManager
++
++@Destination<RootGraph>
++@Composable
++fun AnimatedVisibilityScope.CookieSignInScreen(navigator: DestinationsNavigator) = Screen(navigator) {
++    val windowSizeClass = LocalWindowSizeClass.current
++    val focusManager = LocalFocusManager.current
++    var isProgressIndicatorVisible by rememberSaveable { mutableStateOf(false) }
++
++    val ipbMemberId = rememberTextFieldState()
++    val ipbPassHash = rememberTextFieldState()
++    val igneous = rememberTextFieldState()
++
++    var ipbMemberIdErrorState by rememberSaveable { mutableStateOf(false) }
++    var ipbPassHashErrorState by rememberSaveable { mutableStateOf(false) }
++
++    var signInJob by remember { mutableStateOf<Job?>(null) }
++
++    val noCookies = stringResource(R.string.from_clipboard_error)
++
++    fun login() {
++        if (signInJob?.isActive == true) return
++        val id = ipbMemberId.text.toString().trim()
++        val hash = ipbPassHash.text.toString().trim()
++        val ig = igneous.text.toString().trim()
++        if (id.isBlank()) {
++            ipbMemberIdErrorState = true
++            return
++        } else {
++            ipbMemberIdErrorState = false
++        }
++        if (hash.isBlank()) {
++            ipbPassHashErrorState = true
++            return
++        } else {
++            ipbPassHashErrorState = false
++        }
++        focusManager.clearFocus()
++        isProgressIndicatorVisible = true
++        signInJob = launchIO {
++            runCatching {
++                EhCookieStore.setIdentityCookies(id, hash, ig)
++                EhEngine.getProfile()
++            }.onSuccess {
++                postLogin()
++            }.onFailure {
++                EhCookieStore.removeAllCookies()
++                withUIContext {
++                    isProgressIndicatorVisible = false
++                    awaitConfirmationOrCancel(
++                        confirmText = R.string.get_it,
++                        showCancelButton = false,
++                        title = R.string.sign_in_failed,
++                        text = {
++                            Text(
++                                """
++                                ${it.displayString()}
++                                ${stringResource(R.string.wrong_cookie_warning)}
++                                """.trimIndent(),
++                            )
++                        },
++                    )
++                }
++            }
++        }
++    }
++
++    fun fillCookiesFromClipboard() {
++        focusManager.clearFocus()
++        val text = clipboardManager.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
++        if (text.isNullOrBlank()) {
++            launch { snackbar(noCookies) }
++            return
++        }
++        val kvs = when {
++            text.contains(';') -> text.split(';')
++            text.contains('\n') -> text.split('\n')
++            else -> {
++                launch { snackbar(noCookies) }
++                return
++            }
++        }.filter { it.isNotBlank() }
++        if (kvs.size < 2) {
++            launch { snackbar(noCookies) }
++            return
++        }
++        var foundId = ""
++        var foundHash = ""
++        var foundIgneous = ""
++        for (entry in kvs) {
++            val parts = when {
++                entry.contains('=') -> entry.split('=', limit = 2)
++                entry.contains(':') -> entry.split(':', limit = 2)
++                else -> continue
++            }
++            if (parts.size != 2) continue
++            val value = parts[1].trim()
++            when (parts[0].trim().lowercase(Locale.ROOT)) {
++                EhCookieStore.KEY_IPB_MEMBER_ID -> foundId = value
++                EhCookieStore.KEY_IPB_PASS_HASH -> foundHash = value
++                EhCookieStore.KEY_IGNEOUS -> foundIgneous = value
++            }
++        }
++        if (foundId.isBlank() || foundHash.isBlank()) {
++            launch { snackbar(noCookies) }
++            return
++        }
++        ipbMemberId.setTextAndPlaceCursorAtEnd(foundId)
++        ipbPassHash.setTextAndPlaceCursorAtEnd(foundHash)
++        igneous.setTextAndPlaceCursorAtEnd(foundIgneous)
++        login()
++    }
++
++    @Composable
++    fun CookiesTextField() {
++        OutlinedTextField(
++            state = ipbMemberId,
++            modifier = Modifier.width(dimensionResource(id = com.hippo.ehviewer.R.dimen.single_max_width))
++                .thenIf(!ipbMemberIdErrorState) { padding(bottom = 16.dp) },
++            label = { Text(text = EhCookieStore.KEY_IPB_MEMBER_ID) },
++            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
++            supportingText = ipbMemberIdErrorState.ifTrueThen { Text(stringResource(R.string.text_is_empty)) },
++            trailingIcon = ipbMemberIdErrorState.ifTrueThen { Icon(imageVector = Icons.Filled.Info, contentDescription = null) },
++            isError = ipbMemberIdErrorState,
++            lineLimits = TextFieldLineLimits.SingleLine,
++        )
++        OutlinedTextField(
++            state = ipbPassHash,
++            modifier = Modifier.width(dimensionResource(id = com.hippo.ehviewer.R.dimen.single_max_width))
++                .thenIf(!ipbPassHashErrorState) { padding(bottom = 16.dp) },
++            label = { Text(text = EhCookieStore.KEY_IPB_PASS_HASH) },
++            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
++            supportingText = ipbPassHashErrorState.ifTrueThen { Text(stringResource(R.string.text_is_empty)) },
++            trailingIcon = ipbPassHashErrorState.ifTrueThen { Icon(imageVector = Icons.Filled.Info, contentDescription = null) },
++            isError = ipbPassHashErrorState,
++            lineLimits = TextFieldLineLimits.SingleLine,
++        )
++        OutlinedTextField(
++            state = igneous,
++            modifier = Modifier.width(dimensionResource(id = com.hippo.ehviewer.R.dimen.single_max_width)),
++            label = { Text(text = EhCookieStore.KEY_IGNEOUS) },
++            supportingText = { Text(text = stringResource(R.string.cookie_igneous_optional)) },
++            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
++            onKeyboardAction = { login() },
++            lineLimits = TextFieldLineLimits.SingleLine,
++        )
++    }
++
++    @Composable
++    fun FillCookiesButton(modifier: Modifier = Modifier) = TextButton(
++        onClick = ::fillCookiesFromClipboard,
++        shapes = ButtonDefaults.shapes(),
++        modifier = modifier,
++    ) {
++        Text(
++            text = buildAnnotatedString {
++                withStyle(style = SpanStyle(textDecoration = TextDecoration.Underline)) {
++                    append(stringResource(id = R.string.from_clipboard))
++                }
++            },
++        )
++    }
++
++    Box(contentAlignment = Alignment.Center) {
++        Scaffold(
++            topBar = {
++                TopAppBar(
++                    title = { Text(text = stringResource(id = R.string.sign_in_via_cookies)) },
++                    navigationIcon = { NavigationIcon() },
++                )
++            },
++        ) { padding ->
++            when {
++                !windowSizeClass.isExpanded -> {
++                    Column(
++                        modifier = Modifier.fillMaxSize()
++                            .verticalScroll(rememberScrollState())
++                            .padding(padding)
++                            .padding(dimensionResource(id = com.hippo.ehviewer.R.dimen.keyline_margin)),
++                        horizontalAlignment = Alignment.CenterHorizontally,
++                    ) {
++                        Icon(
++                            imageVector = Icons.Default.Cookie,
++                            contentDescription = null,
++                            modifier = Modifier.padding(dimensionResource(id = com.hippo.ehviewer.R.dimen.keyline_margin)).size(48.dp),
++                            tint = Color(0xff795548),
++                        )
++                        Text(
++                            text = stringResource(id = R.string.cookie_explain),
++                            modifier = Modifier.widthIn(max = dimensionResource(id = com.hippo.ehviewer.R.dimen.single_max_width))
++                                .padding(horizontal = 16.dp, vertical = dimensionResource(id = com.hippo.ehviewer.R.dimen.keyline_margin)),
++                            fontSize = 16.sp,
++                        )
++                        CookiesTextField()
++                        Spacer(modifier = Modifier.height(dimensionResource(id = com.hippo.ehviewer.R.dimen.keyline_margin)))
++                        Button(
++                            onClick = ::login,
++                            shapes = ButtonDefaults.shapes(),
++                            modifier = Modifier.widthIn(max = dimensionResource(id = com.hippo.ehviewer.R.dimen.single_max_width))
++                                .fillMaxWidth()
++                                .padding(top = dimensionResource(id = com.hippo.ehviewer.R.dimen.keyline_margin)),
++                        ) {
++                            Text(text = stringResource(id = android.R.string.ok))
++                        }
++                        FillCookiesButton(modifier = Modifier.padding(horizontal = 8.dp))
++                    }
++                }
++                else -> {
++                    Row(
++                        modifier = Modifier.fillMaxSize()
++                            .verticalScroll(rememberScrollState())
++                            .padding(padding)
++                            .padding(dimensionResource(id = com.hippo.ehviewer.R.dimen.keyline_margin)),
++                        verticalAlignment = Alignment.CenterVertically,
++                    ) {
++                        Column(
++                            modifier = Modifier.width(dimensionResource(id = com.hippo.ehviewer.R.dimen.signinscreen_landscape_caption_frame_width))
++                                .padding(dimensionResource(id = com.hippo.ehviewer.R.dimen.keyline_margin)),
++                            horizontalAlignment = Alignment.CenterHorizontally,
++                        ) {
++                            Icon(
++                                imageVector = Icons.Default.Cookie,
++                                contentDescription = null,
++                                modifier = Modifier.padding(dimensionResource(id = com.hippo.ehviewer.R.dimen.keyline_margin)).size(48.dp),
++                                tint = Color(0xff795548),
++                            )
++                            Text(
++                                text = stringResource(id = R.string.cookie_explain),
++                                modifier = Modifier.widthIn(max = dimensionResource(id = com.hippo.ehviewer.R.dimen.signinscreen_landscape_caption_text_width))
++                                    .padding(top = 24.dp),
++                                style = MaterialTheme.typography.labelLarge,
++                            )
++                        }
++                        Column(
++                            modifier = Modifier.fillMaxWidth(),
++                            horizontalAlignment = Alignment.CenterHorizontally,
++                        ) {
++                            CookiesTextField()
++                            Spacer(modifier = Modifier.height(16.dp))
++                            Row(horizontalArrangement = Arrangement.Center) {
++                                Button(
++                                    onClick = ::login,
++                                    shapes = ButtonDefaults.shapes(),
++                                    modifier = Modifier.padding(horizontal = 4.dp).width(128.dp),
++                                ) {
++                                    Text(text = stringResource(id = android.R.string.ok))
++                                }
++                                Spacer(modifier = Modifier.width(8.dp))
++                                FillCookiesButton(modifier = Modifier.padding(horizontal = 4.dp))
++                            }
++                        }
++                    }
++                }
++            }
++        }
++        if (isProgressIndicatorVisible) {
++            CircularWavyProgressIndicator()
++        }
++    }
++}
+diff --git a/app/src/main/kotlin/com/hippo/ehviewer/ui/login/SignInScreen.kt b/app/src/main/kotlin/com/hippo/ehviewer/ui/login/SignInScreen.kt
+--- a/app/src/main/kotlin/com/hippo/ehviewer/ui/login/SignInScreen.kt
++++ b/app/src/main/kotlin/com/hippo/ehviewer/ui/login/SignInScreen.kt
+@@ -70,6 +70,7 @@
+ import com.hippo.ehviewer.client.EhUrl
+ import com.hippo.ehviewer.client.EhUtils
+ import com.hippo.ehviewer.ui.Screen
++import com.hippo.ehviewer.ui.destinations.CookieSignInScreenDestination
+ import com.hippo.ehviewer.ui.destinations.WebViewSignInScreenDestination
+ import com.hippo.ehviewer.ui.openBrowser
+ import com.hippo.ehviewer.ui.tools.awaitConfirmationOrCancel
+@@ -233,10 +234,7 @@
+                             )
+                         }
+                         TextButton(
+-                            onClick = {
+-                                Settings.gallerySite.value = EhUrl.SITE_E
+-                                Settings.needSignIn.value = false
+-                            },
++                            onClick = { navigate(CookieSignInScreenDestination) },
+                             shapes = ButtonDefaults.shapes(),
+                             modifier = Modifier.weight(1f),
+                         ) {
+@@ -245,11 +243,28 @@
+                                     withStyle(
+                                         style = SpanStyle(textDecoration = TextDecoration.Underline),
+                                     ) {
+-                                        append(stringResource(id = R.string.guest_mode))
++                                        append(stringResource(id = R.string.sign_in_via_cookies))
+                                     }
+                                 },
+                             )
+                         }
++                    }
++                    TextButton(
++                        onClick = {
++                            Settings.gallerySite.value = EhUrl.SITE_E
++                            Settings.needSignIn.value = false
++                        },
++                        shapes = ButtonDefaults.shapes(),
++                    ) {
++                        Text(
++                            text = buildAnnotatedString {
++                                withStyle(
++                                    style = SpanStyle(textDecoration = TextDecoration.Underline),
++                                ) {
++                                    append(stringResource(id = R.string.guest_mode))
++                                }
++                            },
++                        )
+                     }
+                 }
+             }
+@@ -306,7 +321,7 @@
+                             TextButton(
+                                 onClick = { navigate(WebViewSignInScreenDestination) },
+                                 shapes = ButtonDefaults.shapes(),
+-                                modifier = Modifier.padding(horizontal = 4.dp).width(128.dp),
++                                modifier = Modifier.padding(horizontal = 4.dp),
+                             ) {
+                                 Text(
+                                     text = buildAnnotatedString {
+@@ -319,24 +334,39 @@
+                                 )
+                             }
+                             TextButton(
+-                                onClick = {
+-                                    Settings.gallerySite.value = EhUrl.SITE_E
+-                                    Settings.needSignIn.value = false
+-                                },
++                                onClick = { navigate(CookieSignInScreenDestination) },
+                                 shapes = ButtonDefaults.shapes(),
+-                                modifier = Modifier.padding(horizontal = 4.dp).width(128.dp),
++                                modifier = Modifier.padding(horizontal = 4.dp),
+                             ) {
+                                 Text(
+                                     text = buildAnnotatedString {
+                                         withStyle(
+                                             style = SpanStyle(textDecoration = TextDecoration.Underline),
+                                         ) {
+-                                            append(stringResource(id = R.string.guest_mode))
++                                            append(stringResource(id = R.string.sign_in_via_cookies))
+                                         }
+                                     },
+                                 )
+                             }
+                         }
++                        TextButton(
++                            onClick = {
++                                Settings.gallerySite.value = EhUrl.SITE_E
++                                Settings.needSignIn.value = false
++                            },
++                            shapes = ButtonDefaults.shapes(),
++                            modifier = Modifier.padding(horizontal = 4.dp),
++                        ) {
++                            Text(
++                                text = buildAnnotatedString {
++                                    withStyle(
++                                        style = SpanStyle(textDecoration = TextDecoration.Underline),
++                                    ) {
++                                        append(stringResource(id = R.string.guest_mode))
++                                    }
++                                },
++                            )
++                        }
+                     }
+                 }
+             }
+diff --git a/core/i18n/src/commonMain/moko-resources/base/strings.xml b/core/i18n/src/commonMain/moko-resources/base/strings.xml
+--- a/core/i18n/src/commonMain/moko-resources/base/strings.xml
++++ b/core/i18n/src/commonMain/moko-resources/base/strings.xml
+@@ -632,4 +632,11 @@
+     <string name="blocked_image">Blocked image</string>
+     <string name="show_blocked_image">Show blocked image</string>
+     <!-- Tachiyomi Reader End-->
++    <string name="sign_in_via_cookies">Sign in via Cookies</string>
++    <string name="cookie_explain">Sign in with your E-Hentai cookies. You can leave igneous blank if you only access E-Hentai or want to fetch it later.</string>
++    <string name="cookie_igneous_optional">Optional</string>
++    <string name="from_clipboard">Fill from clipboard</string>
++    <string name="from_clipboard_error">No valid cookies found in clipboard</string>
++    <string name="wrong_cookie_warning">Please check that ipb_member_id and ipb_pass_hash are correct.</string>
++    <string name="text_is_empty">Cannot be empty</string>
+ </resources>
+diff --git a/core/i18n/src/commonMain/moko-resources/zh-rCN/strings.xml b/core/i18n/src/commonMain/moko-resources/zh-rCN/strings.xml
+--- a/core/i18n/src/commonMain/moko-resources/zh-rCN/strings.xml
++++ b/core/i18n/src/commonMain/moko-resources/zh-rCN/strings.xml
+@@ -614,4 +614,11 @@
+     <string name="blocked_image">已屏蔽的图片</string>
+     <string name="show_blocked_image">显示已屏蔽的图片</string>
+     <!-- Tachiyomi Reader End-->
++    <string name="sign_in_via_cookies">通过 Cookie 登录</string>
++    <string name="cookie_explain">使用 E-Hentai Cookie 登录。仅访问表站或希望后续自动获取时，igneous 可留空。</string>
++    <string name="cookie_igneous_optional">可选，可留空</string>
++    <string name="from_clipboard">从剪贴板填充</string>
++    <string name="from_clipboard_error">剪贴板中未找到有效的 Cookie</string>
++    <string name="wrong_cookie_warning">请检查 ipb_member_id 和 ipb_pass_hash 是否正确。</string>
++    <string name="text_is_empty">不能为空</string>
+ </resources>
