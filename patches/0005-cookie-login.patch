@@ -337,7 +337,7 @@ index 0000000..1111111
 +                            )
 +                            Text(
 +                                text = stringResource(id = R.string.cookie_explain),
-+                                modifier = Modifier.widthIn(max = dimensionResource(id = com.hippo.ehviewer.R.dimen.signinscreen_landscape_caption_text_width))
++                                modifier = Modifier.widthIn(max = 360.dp)
 +                                    .padding(top = 24.dp),
 +                                style = MaterialTheme.typography.labelLarge,
 +                            )
