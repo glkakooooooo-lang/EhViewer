@@ -1,41 +1,9 @@
-diff --git a/core/data/src/commonMain/kotlin/com/ehviewer/core/network/EhCookieStore.kt b/core/data/src/commonMain/kotlin/com/ehviewer/core/network/EhCookieStore.kt
---- a/core/data/src/commonMain/kotlin/com/ehviewer/core/network/EhCookieStore.kt
-+++ b/core/data/src/commonMain/kotlin/com/ehviewer/core/network/EhCookieStore.kt
-@@ -28,6 +28,28 @@
-         name = KEY_CONTENT_WARNING,
-         value = CONTENT_WARNING_NOT_SHOW,
-     )
-+
-+    private const val IDENTITY_COOKIE_MAX_AGE = 60 * 60 * 24 * 365
-+
-+    fun setIdentityCookies(ipbMemberId: String, ipbPassHash: String, igneous: String?) {
-+        manager.setCookie(
-+            urlE,
-+            Cookie(KEY_IPB_MEMBER_ID, ipbMemberId, maxAge = IDENTITY_COOKIE_MAX_AGE, domain = urlE.host, path = "/"),
-+        )
-+        manager.setCookie(
-+            urlE,
-+            Cookie(KEY_IPB_PASS_HASH, ipbPassHash, maxAge = IDENTITY_COOKIE_MAX_AGE, domain = urlE.host, path = "/"),
-+        )
-+        if (!igneous.isNullOrBlank() && igneous != "mystery") {
-+            manager.setCookie(
-+                urlEx,
-+                Cookie(KEY_IGNEOUS, igneous, maxAge = IDENTITY_COOKIE_MAX_AGE, domain = urlEx.host, path = "/"),
-+            )
-+        } else {
-+            clearIgneous()
-+        }
-+        flush()
-+    }
- 
-     fun clearIgneous() {
-         manager.setCookie(
 diff --git a/app/src/main/kotlin/com/hippo/ehviewer/ui/login/CookieSignInScreen.kt b/app/src/main/kotlin/com/hippo/ehviewer/ui/login/CookieSignInScreen.kt
 new file mode 100644
-index 0000000..1111111
+index 0000000..b615a86
 --- /dev/null
 +++ b/app/src/main/kotlin/com/hippo/ehviewer/ui/login/CookieSignInScreen.kt
-@@ -0,0 +1,333 @@
+@@ -0,0 +1,329 @@
 +package com.hippo.ehviewer.ui.login
 +
 +import androidx.compose.animation.AnimatedVisibilityScope
@@ -99,6 +67,7 @@ index 0000000..1111111
 +import com.ehviewer.core.util.launchIO
 +import com.ehviewer.core.util.withUIContext
 +import com.hippo.ehviewer.client.EhEngine
++import com.hippo.ehviewer.client.EhUrl
 +import com.hippo.ehviewer.ui.Screen
 +import com.hippo.ehviewer.ui.main.NavigationIcon
 +import com.hippo.ehviewer.ui.tools.awaitConfirmationOrCancel
@@ -151,7 +120,8 @@ index 0000000..1111111
 +        signInJob = launchIO {
 +            runCatching {
 +                EhCookieStore.setIdentityCookies(id, hash, ig)
-+                EhEngine.getProfile()
++                EhEngine.getUConfig(EhUrl.SITE_E)
++                EhCookieStore.flush()
 +            }.onSuccess {
 +                postLogin()
 +            }.onFailure {
@@ -183,14 +153,8 @@ index 0000000..1111111
 +            launch { snackbar(noCookies) }
 +            return
 +        }
-+        val kvs = when {
-+            text.contains(';') -> text.split(';')
-+            text.contains('\n') -> text.split('\n')
-+            else -> {
-+                launch { snackbar(noCookies) }
-+                return
-+            }
-+        }.filter { it.isNotBlank() }
++        val normalized = text.trim().removePrefix("Cookie:").removePrefix("cookie:")
++        val kvs = normalized.split(';', '\n', '\r').filter { it.isNotBlank() }
 +        if (kvs.size < 2) {
 +            launch { snackbar(noCookies) }
 +            return
@@ -370,9 +334,10 @@ index 0000000..1111111
 +    }
 +}
 diff --git a/app/src/main/kotlin/com/hippo/ehviewer/ui/login/SignInScreen.kt b/app/src/main/kotlin/com/hippo/ehviewer/ui/login/SignInScreen.kt
+index 4a2f5cc..2d5e67b 100644
 --- a/app/src/main/kotlin/com/hippo/ehviewer/ui/login/SignInScreen.kt
 +++ b/app/src/main/kotlin/com/hippo/ehviewer/ui/login/SignInScreen.kt
-@@ -70,6 +70,7 @@
+@@ -70,6 +70,7 @@ import com.hippo.ehviewer.client.EhEngine
  import com.hippo.ehviewer.client.EhUrl
  import com.hippo.ehviewer.client.EhUtils
  import com.hippo.ehviewer.ui.Screen
@@ -380,7 +345,7 @@ diff --git a/app/src/main/kotlin/com/hippo/ehviewer/ui/login/SignInScreen.kt b/a
  import com.hippo.ehviewer.ui.destinations.WebViewSignInScreenDestination
  import com.hippo.ehviewer.ui.openBrowser
  import com.hippo.ehviewer.ui.tools.awaitConfirmationOrCancel
-@@ -233,10 +234,7 @@
+@@ -233,10 +234,7 @@ fun AnimatedVisibilityScope.SignInScreen(navigator: DestinationsNavigator) = Scr
                              )
                          }
                          TextButton(
@@ -392,7 +357,7 @@ diff --git a/app/src/main/kotlin/com/hippo/ehviewer/ui/login/SignInScreen.kt b/a
                              shapes = ButtonDefaults.shapes(),
                              modifier = Modifier.weight(1f),
                          ) {
-@@ -245,11 +243,28 @@
+@@ -245,12 +243,29 @@ fun AnimatedVisibilityScope.SignInScreen(navigator: DestinationsNavigator) = Scr
                                      withStyle(
                                          style = SpanStyle(textDecoration = TextDecoration.Underline),
                                      ) {
@@ -402,7 +367,7 @@ diff --git a/app/src/main/kotlin/com/hippo/ehviewer/ui/login/SignInScreen.kt b/a
                                  },
                              )
                          }
-+                    }
+                     }
 +                    TextButton(
 +                        onClick = {
 +                            Settings.gallerySite.value = EhUrl.SITE_E
@@ -419,10 +384,11 @@ diff --git a/app/src/main/kotlin/com/hippo/ehviewer/ui/login/SignInScreen.kt b/a
 +                                }
 +                            },
 +                        )
-                     }
++                    }
                  }
              }
-@@ -306,7 +321,7 @@
+             else -> {
+@@ -306,7 +321,7 @@ fun AnimatedVisibilityScope.SignInScreen(navigator: DestinationsNavigator) = Scr
                              TextButton(
                                  onClick = { navigate(WebViewSignInScreenDestination) },
                                  shapes = ButtonDefaults.shapes(),
@@ -431,7 +397,7 @@ diff --git a/app/src/main/kotlin/com/hippo/ehviewer/ui/login/SignInScreen.kt b/a
                              ) {
                                  Text(
                                      text = buildAnnotatedString {
-@@ -319,24 +334,39 @@
+@@ -319,24 +334,39 @@ fun AnimatedVisibilityScope.SignInScreen(navigator: DestinationsNavigator) = Scr
                                  )
                              }
                              TextButton(
@@ -477,7 +443,43 @@ diff --git a/app/src/main/kotlin/com/hippo/ehviewer/ui/login/SignInScreen.kt b/a
                      }
                  }
              }
+diff --git a/core/data/src/commonMain/kotlin/com/ehviewer/core/network/EhCookieStore.kt b/core/data/src/commonMain/kotlin/com/ehviewer/core/network/EhCookieStore.kt
+index e1851a0..ec12e66 100644
+--- a/core/data/src/commonMain/kotlin/com/ehviewer/core/network/EhCookieStore.kt
++++ b/core/data/src/commonMain/kotlin/com/ehviewer/core/network/EhCookieStore.kt
+@@ -29,6 +29,30 @@ object EhCookieStore : CookiesStorage {
+         value = CONTENT_WARNING_NOT_SHOW,
+     )
+ 
++    private const val IDENTITY_COOKIE_MAX_AGE = 60 * 60 * 24 * 365
++
++    fun setIdentityCookies(ipbMemberId: String, ipbPassHash: String, igneous: String?) {
++        listOf(urlE, urlEx).forEach { url ->
++            manager.setCookie(
++                url,
++                Cookie(KEY_IPB_MEMBER_ID, ipbMemberId, maxAge = IDENTITY_COOKIE_MAX_AGE, domain = url.host, path = "/"),
++            )
++            manager.setCookie(
++                url,
++                Cookie(KEY_IPB_PASS_HASH, ipbPassHash, maxAge = IDENTITY_COOKIE_MAX_AGE, domain = url.host, path = "/"),
++            )
++        }
++        if (!igneous.isNullOrBlank() && igneous != "mystery") {
++            manager.setCookie(
++                urlEx,
++                Cookie(KEY_IGNEOUS, igneous, maxAge = IDENTITY_COOKIE_MAX_AGE, domain = urlEx.host, path = "/"),
++            )
++        } else {
++            clearIgneous()
++        }
++        flush()
++    }
++
+     fun clearIgneous() {
+         manager.setCookie(
+             urlEx,
 diff --git a/core/i18n/src/commonMain/moko-resources/base/strings.xml b/core/i18n/src/commonMain/moko-resources/base/strings.xml
+index d134586..c3d0dc5 100644
 --- a/core/i18n/src/commonMain/moko-resources/base/strings.xml
 +++ b/core/i18n/src/commonMain/moko-resources/base/strings.xml
 @@ -632,4 +632,11 @@
@@ -493,6 +495,7 @@ diff --git a/core/i18n/src/commonMain/moko-resources/base/strings.xml b/core/i18
 +    <string name="text_is_empty">Cannot be empty</string>
  </resources>
 diff --git a/core/i18n/src/commonMain/moko-resources/zh-rCN/strings.xml b/core/i18n/src/commonMain/moko-resources/zh-rCN/strings.xml
+index 6244d7e..5334dfa 100644
 --- a/core/i18n/src/commonMain/moko-resources/zh-rCN/strings.xml
 +++ b/core/i18n/src/commonMain/moko-resources/zh-rCN/strings.xml
 @@ -614,4 +614,11 @@
