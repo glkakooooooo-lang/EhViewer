@@ -1,0 +1,55 @@
+diff --git a/app/src/main/kotlin/com/hippo/ehviewer/EhHostsConfig.kt b/app/src/main/kotlin/com/hippo/ehviewer/EhHostsConfig.kt
+index 0bc01d9..a37924f 100644
+--- a/app/src/main/kotlin/com/hippo/ehviewer/EhHostsConfig.kt
++++ b/app/src/main/kotlin/com/hippo/ehviewer/EhHostsConfig.kt
+@@ -18,6 +18,11 @@ val builtInHosts = hostsDsl {
+         "178.175.132.21" blockedInCN false
+         "178.175.132.22" blockedInCN false
+     }
++    hosts("ehgt.org", "gt0.ehgt.org", "gt1.ehgt.org", "gt2.ehgt.org", "gt3.ehgt.org", "ul.ehgt.org") {
++        "185.132.132.76" blockedInCN false
++        "185.132.132.79" blockedInCN false
++        "62.112.8.152" blockedInCN false
++    }
+     hosts("api.github.com") {
+         "140.82.114.5" blockedInCN false
+         "140.82.114.6" blockedInCN false
+diff --git a/app/src/main/kotlin/com/hippo/ehviewer/client/EhDns.kt b/app/src/main/kotlin/com/hippo/ehviewer/client/EhDns.kt
+index 4d6545f..f7d963f 100644
+--- a/app/src/main/kotlin/com/hippo/ehviewer/client/EhDns.kt
++++ b/app/src/main/kotlin/com/hippo/ehviewer/client/EhDns.kt
+@@ -53,15 +53,24 @@ fun HostsMap.hosts(vararg hosts: String, builder: HostMapBuilder.() -> Unit) = a
+ 
+ val systemDns = if (isAtLeastQ) AsyncDns.toDns(AndroidAsyncDns.IPv4, AndroidAsyncDns.IPv6) else Dns.SYSTEM
+ 
++val imageDomains = listOf("ehgt.org", EXCEPTIONAL_DOMAIN)
++
+ object EhDns : Dns {
+-    override fun lookup(hostname: String): List<InetAddress> = when {
+-        (hostname in "exhentai.org") ->
+-            builtInHosts[hostname] ?: systemDns.lookup("s.exhentai.org$CFSUFFIX")
+-        (hostname in cloudflaredDomains) ->
+-            builtInHosts[hostname] ?: systemDns.lookup("$hostname$CFSUFFIX")
+-        (hostname in dohSkipDomains) ->
+-            systemDns.lookup(hostname)
+-        else ->
+-            builtInHosts[hostname] ?: systemDns.lookup(hostname)
+-    }.shuffled()
++    override fun lookup(hostname: String): List<InetAddress> {
++        val addresses = when {
++            (hostname in "exhentai.org") ->
++                builtInHosts[hostname] ?: systemDns.lookup("s.exhentai.org$CFSUFFIX")
++            (hostname in cloudflaredDomains) ->
++                builtInHosts[hostname] ?: systemDns.lookup("$hostname$CFSUFFIX")
++            (hostname in dohSkipDomains) ->
++                systemDns.lookup(hostname)
++            else ->
++                builtInHosts[hostname] ?: systemDns.lookup(hostname)
++        }.shuffled()
++        return if (imageDomains.any { it in hostname }) {
++            addresses.filterIsInstance<Inet4Address>().ifEmpty { addresses }
++        } else {
++            addresses.sortedBy { it !is Inet4Address }
++        }
++    }
+ }
